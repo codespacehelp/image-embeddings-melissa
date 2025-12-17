@@ -130,33 +130,29 @@ def parse_rich_text(rich_text_items):
     return full_text.strip()
 
 
-def generate_image_filename(image_url, block_id):
-    """Generates a filename for an image, trying to use its original name or a unique ID."""
+def generate_image_filename(image_url, page_title, image_index):
+    """Generates a filename for an image using page title and index."""
     try:
         parsed_url = urlparse(image_url)
-        basename = os.path.basename(parsed_url.path)
-        if basename and "." in basename:  # Has a filename and extension
-            # Sanitize basename to remove problematic characters for filenames
-            sanitized_basename = re.sub(r'[\\/*?:"<>|]', "_", basename)
-            # Ensure it's not too long
-            name_part, ext_part = os.path.splitext(sanitized_basename)
-            return f"{name_part[:50]}{ext_part}"  # Limit name part length
-        # Fallback if no clear filename in URL path
-        # Try to get a somewhat descriptive name from the URL if possible
-        url_parts = image_url.split("/")
-        potential_name = url_parts[-2] if len(url_parts) > 2 else url_parts[-1]
-        sanitized_potential_name = re.sub(r'[\\/*?:"<>|]', "_", potential_name)
-        # Use block_id for uniqueness if the name is too generic or missing
-        return (
-            f"image_{block_id}_{sanitized_potential_name[:30]}.jpg"  # Default to .jpg
-        )
+        path = parsed_url.path
+        ext = ""
+        if path:
+            _, ext = os.path.splitext(path)
+
+        if not ext:
+            ext = ".jpg"  # Default fallback
+
+        # Sanitize page_title
+        sanitized_title = re.sub(r'[\\/*?:"<>|]', "_", page_title)
+
+        return f"{sanitized_title}-{image_index:04d}{ext}"
     except Exception as e:
         print(f"Error generating filename for URL {image_url}: {e}")
-        return f"image_{block_id}_fallback.jpg"
+        return f"{page_title}-{image_index:04d}.jpg"
 
 
 def extract_flat_content_and_collect_images_recursive(
-    block_id, images_to_download_list
+    block_id, images_to_download_list, page_title, image_counter
 ):
     """
     Recursively extracts flat content (paragraphs, quotes, image placeholders)
@@ -188,7 +184,10 @@ def extract_flat_content_and_collect_images_recursive(
                     image_url = image_data["external"]["url"]
 
             if image_url:
-                filename = generate_image_filename(image_url, block["id"])
+                image_counter[0] += 1
+                filename = generate_image_filename(
+                    image_url, page_title, image_counter[0]
+                )
                 flat_content_list.append({"type": "image", "filename": filename})
                 # Add to download list, ensuring no duplicates based on URL
                 if not any(
@@ -202,26 +201,27 @@ def extract_flat_content_and_collect_images_recursive(
         if block.get("has_children"):
             # print(f"Block {block['id']} (type: {block_type}) has children, recursing...")
             nested_content, _ = extract_flat_content_and_collect_images_recursive(
-                block["id"], images_to_download_list
+                block["id"], images_to_download_list, page_title, image_counter
             )
             flat_content_list.extend(nested_content)
 
     return flat_content_list, images_to_download_list
 
 
-def get_page_data_and_images_to_download(page_id):
+def get_page_data_and_images_to_download(page_id, page_title):
     """
     Retrieves all content for a page as a flat list (paragraphs, quotes, images)
     and a list of all unique images to download with their target filenames.
     """
     print(f"Processing page {page_id} for flat content and images...")
     images_to_download_list = []  # This will be populated by the recursive call
+    image_counter = [0]
 
     # For a page, its "children" are the top-level blocks.
     # The recursive function will start by fetching children of page_id.
     page_flat_content, all_images_for_page = (
         extract_flat_content_and_collect_images_recursive(
-            page_id, images_to_download_list
+            page_id, images_to_download_list, page_title, image_counter
         )
     )
 
@@ -294,7 +294,7 @@ def main():
 
         # Get flattened content and list of images to download for this page
         page_flat_content_list, images_to_download_for_page = (
-            get_page_data_and_images_to_download(page_id)
+            get_page_data_and_images_to_download(page_id, title)
         )
 
         page_object_for_json = {
